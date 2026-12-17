@@ -55,6 +55,38 @@ func TestDigestWarningsOnceWithoutSpans(t *testing.T) {
 	}
 }
 
+func TestWakeChecksTunnelAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lastTick  time.Duration
+		wantWake  bool
+		wantCheck bool
+	}{
+		{"normal tick", time.Second, false, false},
+		{"after a night", 9 * time.Hour, true, true},
+	} {
+		m := newModel(config{port: 4445, remotePort: 4445, host: "lima-devbox", retries: 3, checkEvery: 10 * time.Second}, func(tea.Msg) {})
+		m.now = time.Now().Add(-tc.lastTick).Round(0)
+		m.grid.ready = true
+		m.tunnel.proc = &proc{done: make(chan struct{})} // counts as running
+		m.tunnel.state, m.tunnel.attempts = "up", 2
+		m.tunnel.nextCheck = time.Now().Add(8 * time.Second)
+
+		m.handleTick(time.Now())
+
+		woke := len(m.events) > 0 && m.events[len(m.events)-1].text == "woke up after 9h00m"
+		if woke != tc.wantWake {
+			t.Errorf("%s: wake event = %v, want %v (events: %v)", tc.name, woke, tc.wantWake, m.events)
+		}
+		if m.tunnel.checking != tc.wantCheck {
+			t.Errorf("%s: checking = %v, want %v", tc.name, m.tunnel.checking, tc.wantCheck)
+		}
+		if tc.wantWake && m.tunnel.attempts != 0 {
+			t.Errorf("%s: attempts = %d, want 0", tc.name, m.tunnel.attempts)
+		}
+	}
+}
+
 func TestViewFitsTerminal(t *testing.T) {
 	for _, size := range [][2]int{{140, 40}, {90, 30}, {60, 24}} {
 		m := newModel(config{port: 4445, remotePort: 4445, host: "lima-devbox", retries: 3, checkEvery: 10 * time.Second}, func(tea.Msg) {})

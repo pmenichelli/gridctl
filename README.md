@@ -62,6 +62,9 @@ reopens it, and boils the Grid's log down to the events you care about.
 - **Automatic reconnects.** A dropped tunnel is reopened up to 3 times in a
   row, 2s, 4s and 8s apart, with ssh's error and a hint for the usual causes.
   After that it waits for you to press `t`.
+- **Survives a closed lid.** When the laptop wakes up, it checks the tunnel
+  straight away with a fresh set of reopen attempts, even if it had given up
+  before the laptop went to sleep.
 - **Live slots.** Every browser slot, idle or busy, with its session ID and
   how long it's been running, plus sessions in use and queued requests.
 - **A readable log.** Session requests, starts and ends, and warnings, each
@@ -172,6 +175,15 @@ and reopens it.
 looks for the Grid's node ID in the answer. One failure triggers a quick
 second check; two in a row restart the tunnel. A passing check resets the
 retry count, so the limit is on consecutive failures.
+
+**Sleep.** Closing the lid freezes everything: gridctl, the Grid, ssh and the
+VM. With a local VM both ends of the tunnel resume together, so it usually
+keeps working. With a remote box the server has long dropped the connection.
+gridctl ticks every second, so a jump of more than 30 seconds on the wall
+clock means the laptop slept. It then logs how long, resets the retry count,
+checks the tunnel at once instead of waiting for the next check, and reopens
+it if it had given up. Uptimes are measured on the wall clock, because Go's
+monotonic clock on macOS stops during sleep.
 
 **Processes.** The Grid and the tunnel run in their own process groups, so
 stopping the Grid also stops the drivers and browsers it started. They get

@@ -11,6 +11,8 @@ import (
 const (
 	maxEvents = 500
 	maxRaw    = 2000
+	// A gap this long between one-second ticks means the computer slept.
+	wakeGap = 30 * time.Second
 )
 
 type gridState struct {
@@ -78,7 +80,7 @@ func newModel(cfg config, send func(tea.Msg)) *model {
 	return &model{
 		cfg:    cfg,
 		send:   send,
-		now:    time.Now(),
+		now:    time.Now().Round(0),
 		grid:   gridState{queue: -1},
 		tunnel: tunnelState{state: "waiting"},
 	}
@@ -317,7 +319,13 @@ func (m *model) handleKey(key string) tea.Cmd {
 }
 
 func (m *model) handleTick(now time.Time) tea.Cmd {
-	m.now = now
+	// Wall clock only: Go's monotonic clock stops while macOS sleeps, so it
+	// can't tell that we slept, and durations measured with it leave it out.
+	wall := now.Round(0)
+	if slept := wall.Sub(m.now); slept > wakeGap {
+		m.handleWake(slept)
+	}
+	m.now = wall
 	cmds := []tea.Cmd{tick()}
 	m.pushEvents(m.grid.digest.flushIfQuiet(now)...)
 	if m.grid.proc.running() && !m.grid.polling {
@@ -329,6 +337,19 @@ func (m *model) handleTick(now time.Time) tea.Cmd {
 		cmds = append(cmds, checkTunnelCmd(m.cfg, m.tunnel.gen, m.grid.nodeID))
 	}
 	return tea.Batch(cmds...)
+}
+
+// handleWake runs after the computer slept. The tunnel may have died while
+// nothing was watching, and the network may still be coming back, so check
+// it right away with the full number of reopen attempts.
+func (m *model) handleWake(slept time.Duration) {
+	m.addEvent("host", evInfo, "woke up after "+fmtDur(slept))
+	m.tunnel.attempts = 0
+	m.tunnel.failStreak = 0
+	m.tunnel.nextCheck = time.Time{}
+	if m.tunnel.state == "failed" && m.grid.ready && !m.quitting {
+		m.startTunnel()
+	}
 }
 
 func (m *model) handleHealth(msg healthMsg) tea.Cmd {
