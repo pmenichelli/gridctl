@@ -1,0 +1,14 @@
+17:06:37.008 WARN [SeleniumSpanExporter$1.lambda$export$4] - Unable to execute request for an existing session: Unable to find session with ID: 
+Build info: version: '4.51.0', revision: '35c5fab 35c5fab4a58fa5878edb255eb7747b04ca51a015'
+System info: os.name: 'Mac OS X', os.arch: 'aarch64', os.version: '27.0', java.version: '27'
+Driver info: driver.version: unknown
+17:06:37.008 WARN [SeleniumSpanExporter$1.lambda$export$4] - org.openqa.selenium.NoSuchSessionException: Unable to find session with ID: 
+Build info: version: '4.51.0', revision: '35c5fab 35c5fab4a58fa5878edb255eb7747b04ca51a015'
+System info: os.name: 'Mac OS X', os.arch: 'aarch64', os.version: '27.0', java.version: '27'
+Driver info: driver.version: unknown
+	at org.openqa.selenium.grid.sessionmap.local.LocalSessionMap.get(LocalSessionMap.java:142)
+	at java.base/java.lang.Thread.run(Thread.java:1527)
+
+17:06:37.009 WARN [SeleniumSpanExporter$1.lambda$export$1] - {"traceId": "1cd0c5816754695155a2b847e2f7fc6a","eventName": "exception"}
+
+17:06:38.074 INFO [LocalNode.stopAllSessions] - Trying to stop all running sessions before shutting down...

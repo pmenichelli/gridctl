@@ -1,0 +1,202 @@
+# gridctl
+
+A terminal dashboard that runs a Selenium Grid on your machine and the SSH
+reverse tunnel that lets a dev VM (or any remote box) use it, keeps the tunnel
+alive, and shows what the Grid is doing.
+
+```
+ gridctl  Selenium Grid :4445 ⇄ lima-devbox:4445                                           17:28:32
+╭────────────────────────────────────────────────╮╭────────────────────────────────────────────────╮
+│ Grid                            localhost:4445 ││ Tunnel                               every 10s │
+│ ● ready                                        ││ ● up · 10s                                     │
+│ Selenium 4.51.0 · pid 49103 · up 14s           ││ lima-devbox:4445 → localhost:4445 · pid 49…    │
+│ sessions 1/3 · 6 slots · 0 queued              ││ checked 10s ago · 179ms                        │
+╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Slots                                                                                            │
+│ ○ chrome                     idle                                                                │
+│ ○ chrome                     idle                                                                │
+│ ○ firefox                    idle                                                                │
+│ ● firefox                    f9375313  6s                                                        │
+│ ○ safari                     idle                                                                │
+│ ○ Safari Technology Preview  idle                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Events                                                                             l: raw output │
+│ 17:28:18 grid   starting Grid on localhost:4445                                                  │
+│ 17:28:18 grid   Grid ready · Selenium 4.51.0                                                     │
+│ 17:28:19 tunnel opening lima-devbox:4445 → localhost:4445                                        │
+│ 17:28:22 tunnel up · the VM reaches the Grid at localhost:4445                                   │
+│ 17:28:22 grid   requested firefox                                                                │
+│ 17:28:23 grid   requested chrome                                                                 │
+│ 17:28:25 grid   ▶ chrome 159 started · c627a454                                                  │
+│ 17:28:26 grid   ▶ firefox 162 started · f9375313                                                 │
+│ 17:28:28 grid   ■ c627a454 ended · session closed normally (QUIT command)                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ q quit · t reconnect tunnel · g restart Grid · l toggle raw output
+```
+
+## Why
+
+When your code and test runner live in a Linux VM but you want the browsers on
+your Mac (to watch them, open DevTools, or run Safari), you need two
+long-running commands in two terminals:
+
+```bash
+selenium standalone --config ~/selenium/grid.toml --host localhost --port 4445
+ssh -N -R 4445:localhost:4445 lima-devbox
+```
+
+The order matters, the tunnel dies when the laptop sleeps or the network
+changes, and the Grid's log is mostly stack traces and telemetry. gridctl runs
+both, starts them in the right order, notices when the tunnel stops working,
+reopens it, and boils the Grid's log down to the events you care about.
+
+## Features
+
+- **One command, one screen.** Starts the Grid, waits until it's ready, then
+  opens the tunnel. `q` stops both, tunnel first.
+- **End-to-end tunnel check.** Every 10 seconds it fetches the Grid's
+  `/status` from inside the VM, the same way your tests reach it, and checks
+  the answer comes from *this* Grid, not something else on that port.
+- **Automatic reconnects.** A dropped tunnel is reopened up to 3 times in a
+  row, 2s, 4s and 8s apart, with ssh's error and a hint for the usual causes.
+  After that it waits for you to press `t`.
+- **Live slots.** Every browser slot, idle or busy, with its session ID and
+  how long it's been running, plus sessions in use and queued requests.
+- **A readable log.** Session requests, starts and ends, and warnings, each
+  on one line. Stack traces and OpenTelemetry dumps are dropped, and warnings
+  Selenium logs twice are shown once. Press `l` for the raw output.
+
+## Install
+
+You need Go 1.26 or later, `ssh`, and the Selenium server as a `selenium`
+command (for example installed with [grm](https://github.com/jsnjack/grm)),
+which needs Java.
+
+```bash
+go install github.com/pmenichelli/gridctl@latest
+```
+
+Or from a clone:
+
+```bash
+git clone git@github.com:pmenichelli/gridctl.git
+cd gridctl
+go build -o gridctl .
+```
+
+Built and tested on macOS with Lima. It should work with any SSH host.
+
+## Grid config
+
+gridctl passes `-config` to `selenium standalone`. One config can offer every
+browser you have. For example `~/selenium/grid.toml`:
+
+```toml
+[node]
+detect-drivers = false
+selenium-manager = true   # downloads the matching chromedriver and geckodriver
+max-sessions = 3          # total across all browsers below
+
+[[node.driver-configuration]]
+display-name = "Chrome"
+stereotype = '{"browserName": "chrome"}'
+max-sessions = 2          # two-browser tests open a second one
+
+[[node.driver-configuration]]
+display-name = "Firefox"
+stereotype = '{"browserName": "firefox"}'
+max-sessions = 2
+
+[[node.driver-configuration]]
+display-name = "Safari"
+stereotype = '{"browserName": "safari", "platformName": "mac"}'
+max-sessions = 1          # safaridriver runs one session per Safari app
+
+[[node.driver-configuration]]
+display-name = "Safari Technology Preview"
+stereotype = '{"browserName": "Safari Technology Preview", "platformName": "mac"}'
+max-sessions = 1
+```
+
+For Safari, enable **Develop → Allow Remote Automation** in each Safari app.
+
+## Usage
+
+```bash
+gridctl                                  # Grid on :4445, tunnel into lima-devbox
+gridctl -host devbox                     # any host from ~/.ssh/config
+gridctl -port 4446 -remote-port 5555     # different ports on each side
+```
+
+Inside the VM, point your test runner at `localhost:4445` as the Selenium hub.
+
+gridctl refuses to start if the port is already taken or a tunnel for it is
+already running, and tells you which process holds it.
+
+| Key | Action |
+| --- | --- |
+| `q` | Stop the tunnel, then the Grid, and exit. Press again to exit without waiting. |
+| `t` | Reconnect the tunnel and reset the retry count. |
+| `g` | Restart the Grid (and the tunnel after it). |
+| `l` | Switch between events and the raw output. |
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-config` | `~/selenium/grid.toml` | Selenium Grid config file. |
+| `-port` | `4445` | Local port the Grid listens on. |
+| `-remote-port` | same as `-port` | Port the tunnel opens in the VM. |
+| `-host` | `lima-devbox` | SSH host to open the tunnel into. |
+| `-retries` | `3` | Times to reopen a dropped tunnel before giving up. |
+| `-check-every` | `10s` | How often to check the Grid from inside the VM. |
+| `-selenium` | `selenium` | Selenium server command. |
+
+## How it works
+
+**Start-up order.** Lima forwards every port that opens in the VM back to
+your Mac's `localhost`. If the tunnel opens port 4445 in the VM before the
+Grid has bound it on the Mac, Lima takes it, and the Grid fails with
+`Address already in use`. So gridctl starts the Grid, waits until `/status`
+says it's ready, and only then opens the tunnel. Restarts follow the same
+order, and shutdown is the reverse.
+
+**The tunnel.** It's a plain `ssh -N -R`, with its own connection rather than
+a shared `ControlMaster` one, which can be stale after a sleep. With
+`ExitOnForwardFailure`, ssh exits if it can't open the port in the VM. With
+`ServerAliveInterval=10` and `ServerAliveCountMax=3`, it exits within about
+30 seconds of the connection going dead. Either way, gridctl sees the exit
+and reopens it.
+
+**The health check.** It runs `ssh <host> curl localhost:<port>/status` and
+looks for the Grid's node ID in the answer. One failure triggers a quick
+second check; two in a row restart the tunnel. A passing check resets the
+retry count, so the limit is on consecutive failures.
+
+**Processes.** The Grid and the tunnel run in their own process groups, so
+stopping the Grid also stops the drivers and browsers it started. They get
+`SIGTERM`, then `SIGKILL` after 10 seconds. Closing the terminal or sending
+`SIGTERM` to gridctl goes through the same shutdown.
+
+## Development
+
+```bash
+go test ./...
+```
+
+The tests run the log digest against real Grid output in `testdata/`, and
+check the layout fits the terminal at several sizes.
+
+The code is small: `proc.go` runs and stops child processes,
+`grid.go` polls the Grid and digests its log, `tunnel.go` builds the ssh
+command and the health check, `model.go` decides what happens next, and
+`view.go` draws the screen. The UI uses
+[Bubble Tea](https://github.com/charmbracelet/bubbletea) and
+[Lip Gloss](https://github.com/charmbracelet/lipgloss).
+
+## Limitations
+
+- If the Grid itself exits, gridctl shows why and closes the tunnel, but
+  doesn't restart the Grid on its own; press `g`.
+- The events panel shows the latest lines that fit; there's no scrollback.
+- It runs one standalone Grid, not a hub with separate nodes.
