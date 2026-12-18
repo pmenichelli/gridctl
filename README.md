@@ -73,23 +73,26 @@ reopens it, and boils the Grid's log down to the events you care about.
 
 ## Install
 
-You need Go 1.26 or later, `ssh`, and the Selenium server as a `selenium`
-command (for example installed with [grm](https://github.com/jsnjack/grm)),
-which needs Java.
+gridctl needs `ssh`, and the Selenium server as a `selenium` command, which
+needs Java.
+
+With [grm](https://github.com/jsnjack/grm), which installs it to
+`/usr/local/bin` and updates it with `grm update`:
+
+```bash
+grm install pmenichelli/gridctl
+grm install SeleniumHQ/selenium -f jar   # the Selenium server, if you don't have it
+```
+
+Or with Go 1.26 or later:
 
 ```bash
 go install github.com/pmenichelli/gridctl@latest
 ```
 
-Or from a clone:
-
-```bash
-git clone git@github.com:pmenichelli/gridctl.git
-cd gridctl
-go build -o gridctl .
-```
-
-Built and tested on macOS with Lima. It should work with any SSH host.
+`gridctl -version` prints the installed version. Releases are built for macOS
+(Apple Silicon and Intel), where it's tested with Lima. It should work with
+any SSH host.
 
 ## Grid config
 
@@ -193,11 +196,23 @@ stopping the Grid also stops the drivers and browsers it started. They get
 ## Development
 
 ```bash
-go test ./...
+make test                     # go vet and go test
+make build VERSION=v0.1.0     # binaries in bin/<os>_<arch>/
 ```
 
 The tests run the log digest against real Grid output in `testdata/`, and
 check the layout fits the terminal at several sizes.
+
+To release, commit and push to `main`, then:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) make release VERSION=v0.2.0
+```
+
+This runs the tests, builds the binaries, packs each one as
+`gridctl_<os>_<arch>.tar.gz`, and publishes them with `grm release` to a new
+GitHub release, tagged from `main`. It stops first if there are uncommitted
+changes, `main` isn't pushed, or the version is already released.
 
 The code is small: `proc.go` runs and stops child processes,
 `grid.go` polls the Grid and digests its log, `tunnel.go` builds the ssh

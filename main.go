@@ -16,6 +16,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+// version is set at build time: make build VERSION=v1.2.3
+var version = "dev"
+
 type config struct {
 	selenium   string
 	gridConfig string
@@ -36,7 +39,12 @@ func main() {
 	flag.IntVar(&cfg.retries, "retries", 3, "times to reopen a dropped tunnel before giving up")
 	flag.DurationVar(&cfg.checkEvery, "check-every", 10*time.Second, "how often to check the Grid from inside the VM")
 	flag.StringVar(&cfg.selenium, "selenium", "selenium", "Selenium server command")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	if cfg.remotePort == 0 {
 		cfg.remotePort = cfg.port
 	}

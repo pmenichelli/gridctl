@@ -53,7 +53,7 @@ func (m *model) View() string {
 }
 
 func (m *model) viewHeader() string {
-	left := fmt.Sprintf(" gridctl  Selenium Grid :%d ⇄ %s:%d", m.cfg.port, m.cfg.host, m.cfg.remotePort)
+	left := fmt.Sprintf(" gridctl %s  Selenium Grid :%d ⇄ %s:%d", version, m.cfg.port, m.cfg.host, m.cfg.remotePort)
 	right := m.now.Format("15:04:05") + " "
 	gap := m.w - ansi.StringWidth(left) - ansi.StringWidth(right)
 	if gap < 1 {
