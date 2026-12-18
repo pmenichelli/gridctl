@@ -35,21 +35,33 @@ func main() {
 	os.Exit(run())
 }
 
-func run() int {
+// defineFlags registers gridctl's flags, which completion also lists.
+func defineFlags(cfg *config) (showVersion *bool) {
 	home, _ := os.UserHomeDir()
-	var cfg config
 	flag.StringVar(&cfg.gridConfig, "config", filepath.Join(home, "selenium", "grid.toml"), "Selenium Grid config file")
 	flag.IntVar(&cfg.port, "port", 4445, "local port the Grid listens on")
-	flag.IntVar(&cfg.remotePort, "remote-port", 0, "port the tunnel opens on the host (default: same as -port)")
+	flag.IntVar(&cfg.remotePort, "remote-port", 0, "port on the host the tunnel opens (default: same as -port)")
 	flag.IntVar(&cfg.retries, "retries", 3, "times to reopen a dropped tunnel before giving up")
 	flag.DurationVar(&cfg.checkEvery, "check-every", 10*time.Second, "how often to check the Grid from the host")
 	flag.StringVar(&cfg.selenium, "selenium", "selenium", "Selenium server command")
-	showVersion := flag.Bool("version", false, "print the version and exit")
+	return flag.Bool("version", false, "print the version and exit")
+}
+
+func run() int {
+	var cfg config
+	showVersion := defineFlags(&cfg)
 	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), "Usage: gridctl [flags] <host>\n\n"+
+		fmt.Fprint(flag.CommandLine.Output(), "Usage: gridctl [flags] <host>\n"+
+			"       gridctl completion install   (tab completion for your shell)\n\n"+
 			"Runs a Selenium Grid on this machine and an SSH tunnel that makes it\n"+
 			"reachable at localhost:<port> on <host>, a Host from ~/.ssh/config.\n\nFlags:\n")
 		flag.PrintDefaults()
+	}
+	// From the shell's completion script, with what's typed so far, which can
+	// be half a flag, so before the flags are parsed.
+	if len(os.Args) > 1 && os.Args[1] == "__complete" {
+		complete(os.Stdout, os.Args[2:])
+		return 0
 	}
 	flag.Parse()
 	// Flags can come after the host too: gridctl devbox -port 4446
@@ -62,6 +74,9 @@ func run() int {
 	if *showVersion {
 		fmt.Println(version)
 		return 0
+	}
+	if len(args) > 0 && args[0] == "completion" {
+		return completionCmd(args[1:])
 	}
 	switch len(args) {
 	case 1:

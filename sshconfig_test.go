@@ -10,19 +10,9 @@ import (
 func TestCheckSSHHost(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	write := func(rel, body string) {
-		t.Helper()
-		p := filepath.Join(home, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(".ssh/lima/one.config", "Host lima-devbox\n  Hostname 127.0.0.1\n")
-	write("other.config", "Host from-home\n")
-	write(".ssh/config", `# relative to ~/.ssh, with a glob
+	writeFile(t, home, ".ssh/lima/one.config", "Host lima-devbox\n  Hostname 127.0.0.1\n")
+	writeFile(t, home, "other.config", "Host from-home\n")
+	writeFile(t, home, ".ssh/config", `# relative to ~/.ssh, with a glob
 Include lima/*.config
 Include ~/other.config ~/missing.config
 Host pablo
@@ -51,6 +41,17 @@ Host *
 		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
 			t.Errorf("%s: error %v, want one containing %q", tc.name, err, tc.wantErr)
 		}
+	}
+}
+
+func writeFile(t *testing.T, home, rel, body string) {
+	t.Helper()
+	p := filepath.Join(home, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

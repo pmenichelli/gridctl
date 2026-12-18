@@ -98,6 +98,34 @@ go install github.com/pmenichelli/gridctl@latest
 (Apple Silicon and Intel), where it's tested with Lima. It should work with
 any SSH host.
 
+## Tab completion
+
+Run this once, after installing:
+
+```bash
+gridctl completion install
+```
+
+It writes gridctl's completion for your shell (zsh, bash or fish, going by
+`$SHELL`) to a folder that shell already loads completions from, so your shell
+config stays as it is, and tells you where. Open a new terminal, and:
+
+- `gridctl lima-su<Tab>` completes the host from `~/.ssh/config`
+- `gridctl -<Tab>` lists the flags, with what they do in zsh and fish
+- `gridctl -config <Tab>` completes file names
+
+If your shell has no such folder (bash without the bash-completion package,
+as on a stock Mac), it tells you the line to add instead:
+
+| Shell | Manual setup |
+| --- | --- |
+| zsh | `eval "$(gridctl completion zsh)"` in `~/.zshrc` |
+| bash | `eval "$(gridctl completion bash)"` in `~/.bashrc` |
+| fish | `gridctl completion fish > ~/.config/fish/completions/gridctl.fish` |
+
+If zsh doesn't pick it up in a new terminal, clear its completion cache with
+`rm -f ~/.zcompdump*` and open another one.
+
 ## Grid config
 
 gridctl passes `-config` to `selenium standalone`. One config can offer every
@@ -241,8 +269,9 @@ changes, `main` isn't pushed, or the version is already released.
 
 The code is small: `proc.go` runs and stops child processes,
 `grid.go` polls the Grid and digests its log, `tunnel.go` builds the ssh
-command and the health check, `model.go` decides what happens next, and
-`view.go` draws the screen. The UI uses
+commands, the health check and the stuck-port cleanup, `sshconfig.go` reads
+`~/.ssh/config`, `completion.go` does tab completion, `model.go` decides what
+happens next, and `view.go` draws the screen. The UI uses
 [Bubble Tea](https://github.com/charmbracelet/bubbletea) and
 [Lip Gloss](https://github.com/charmbracelet/lipgloss).
 

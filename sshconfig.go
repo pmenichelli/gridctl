@@ -29,6 +29,21 @@ func checkSSHHost(configPath, name string) error {
 	return fmt.Errorf("%s", msg)
 }
 
+// sshHostNames lists the host names in the ssh config, leaving out patterns,
+// for completion.
+func sshHostNames(configPath string) []string {
+	hosts, _ := readSSHHosts(configPath, 0)
+	var names []string
+	for _, patterns := range hosts {
+		for _, p := range patterns {
+			if !strings.ContainsAny(p, "*?!") && !slices.Contains(names, p) {
+				names = append(names, p)
+			}
+		}
+	}
+	return names
+}
+
 // readSSHHosts returns the patterns of every Host line, following Includes
 // the way ssh does: relative paths are in ~/.ssh, and globs are expanded.
 func readSSHHosts(configPath string, depth int) ([][]string, error) {
