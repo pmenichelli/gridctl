@@ -13,7 +13,7 @@ test:
 build:
 	@for p in $(PLATFORMS); do \
 	  echo "building $$p"; \
-	  CGO_ENABLED=0 GOOS=$${p%_*} GOARCH=$${p#*_} go build $(LDFLAGS) -o bin/$$p/$(BINARY) . || exit 1; \
+	  CGO_ENABLED=0 GOOS=$${p%_*} GOARCH=$${p#*_} go build -trimpath $(LDFLAGS) -o bin/$$p/$(BINARY) . || exit 1; \
 	done
 
 # Publishes bin/gridctl_<os>_<arch>.tar.gz to a GitHub release with grm, which

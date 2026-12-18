@@ -27,3 +27,6 @@ require (
 	golang.org/x/sys v0.36.0 // indirect
 	golang.org/x/text v0.3.8 // indirect
 )
+
+// Republished as v0.4.0 after a history rewrite.
+retract [v0.1.0, v0.3.0]
