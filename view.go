@@ -140,6 +140,8 @@ func (m *model) viewTunnel(w int) string {
 		status = dot(sGreen) + " up · " + fmtDur(m.now.Sub(t.upSince))
 	case "connecting":
 		status = dot(sYellow) + " connecting"
+	case "freeing":
+		status = dot(sYellow) + fmt.Sprintf(" port %d taken on %s · freeing it", m.cfg.remotePort, m.cfg.host)
 	case "retrying":
 		left := t.retryAt.Sub(m.now).Round(time.Second)
 		if left < 0 {
@@ -162,7 +164,7 @@ func (m *model) viewTunnel(w int) string {
 	var check string
 	switch {
 	case t.checking:
-		check = sDim.Render("checking from the VM…")
+		check = sDim.Render("checking from " + m.cfg.host + "…")
 	case t.lastCheck.IsZero():
 		check = sDim.Render("not checked yet")
 	case t.checkErr != "":

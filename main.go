@@ -1,5 +1,5 @@
 // gridctl runs a local Selenium Grid and an SSH reverse tunnel that makes it
-// reachable from the dev VM, and shows the state of both full-screen.
+// reachable on another host, and shows the state of both full-screen.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,23 +28,52 @@ type config struct {
 	host       string
 	retries    int
 	checkEvery time.Duration
+	sockDir    string // for the tunnel's ssh control sockets
 }
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	home, _ := os.UserHomeDir()
 	var cfg config
 	flag.StringVar(&cfg.gridConfig, "config", filepath.Join(home, "selenium", "grid.toml"), "Selenium Grid config file")
 	flag.IntVar(&cfg.port, "port", 4445, "local port the Grid listens on")
-	flag.IntVar(&cfg.remotePort, "remote-port", 0, "port the tunnel opens in the VM (default: same as -port)")
-	flag.StringVar(&cfg.host, "host", "lima-devbox", "SSH host to open the tunnel into")
+	flag.IntVar(&cfg.remotePort, "remote-port", 0, "port the tunnel opens on the host (default: same as -port)")
 	flag.IntVar(&cfg.retries, "retries", 3, "times to reopen a dropped tunnel before giving up")
-	flag.DurationVar(&cfg.checkEvery, "check-every", 10*time.Second, "how often to check the Grid from inside the VM")
+	flag.DurationVar(&cfg.checkEvery, "check-every", 10*time.Second, "how often to check the Grid from the host")
 	flag.StringVar(&cfg.selenium, "selenium", "selenium", "Selenium server command")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), "Usage: gridctl [flags] <host>\n\n"+
+			"Runs a Selenium Grid on this machine and an SSH tunnel that makes it\n"+
+			"reachable at localhost:<port> on <host>, a Host from ~/.ssh/config.\n\nFlags:\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
+	// Flags can come after the host too: gridctl devbox -port 4446
+	var args []string
+	for rest := flag.Args(); len(rest) > 0; rest = flag.Args() {
+		args = append(args, rest[0])
+		_ = flag.CommandLine.Parse(rest[1:]) // exits on a bad flag
+	}
+
 	if *showVersion {
 		fmt.Println(version)
-		return
+		return 0
+	}
+	switch len(args) {
+	case 1:
+		cfg.host = args[0]
+	case 0:
+		fmt.Fprintln(os.Stderr, "gridctl: name the SSH host to open the tunnel into, for example: gridctl devbox")
+		flag.Usage()
+		return 2
+	default:
+		fmt.Fprintf(os.Stderr, "gridctl: expected one host, got %d: %s\n", len(args), strings.Join(args, " "))
+		flag.Usage()
+		return 2
 	}
 	if cfg.remotePort == 0 {
 		cfg.remotePort = cfg.port
@@ -51,8 +81,15 @@ func main() {
 
 	if err := preflight(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "gridctl:", err)
-		os.Exit(1)
+		return 1
 	}
+	dir, err := os.MkdirTemp("", "gridctl-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gridctl:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	cfg.sockDir = dir
 
 	var p *tea.Program
 	m := newModel(cfg, func(msg tea.Msg) { p.Send(msg) })
@@ -65,7 +102,7 @@ func main() {
 		p.Quit()
 	}()
 
-	_, err := p.Run()
+	_, err = p.Run()
 	// Normally the quit sequence already stopped everything; this covers
 	// signals and a forced second "q".
 	if n := stopAll(); n > 0 {
@@ -73,8 +110,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gridctl:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // preflight catches the usual reasons the Grid or tunnel would fail to start,
@@ -84,6 +122,9 @@ func preflight(cfg config) error {
 		if _, err := exec.LookPath(bin); err != nil {
 			return fmt.Errorf("%s not found in PATH", bin)
 		}
+	}
+	if err := checkSSHHost(sshPath("config"), cfg.host); err != nil {
+		return err
 	}
 	if _, err := os.Stat(cfg.gridConfig); err != nil {
 		return fmt.Errorf("Grid config: %w", err)
@@ -101,5 +142,7 @@ func preflight(cfg config) error {
 	if cfg.retries < 0 {
 		return errors.New("-retries can't be negative")
 	}
-	return nil
+	// Last, as it's the slow one: through a bastion it can take seconds.
+	fmt.Fprintf(os.Stderr, "gridctl: connecting to %s…\n", cfg.host)
+	return checkSSH(cfg.host)
 }

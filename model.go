@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -33,7 +35,7 @@ type gridState struct {
 type tunnelState struct {
 	proc       *proc
 	gen        int
-	state      string // waiting, connecting, up, retrying, failed, stopping
+	state      string // waiting, connecting, up, freeing, retrying, failed, stopping
 	attempts   int    // reopen attempts since the tunnel was last seen working
 	retryAt    time.Time
 	upSince    time.Time
@@ -44,6 +46,7 @@ type tunnelState struct {
 	checkErr   string
 	failStreak int
 	lastLine   string
+	sock       string // the tunnel's ssh control socket
 }
 
 type model struct {
@@ -152,7 +155,9 @@ func (m *model) restartGrid() tea.Cmd {
 
 func (m *model) startTunnel() {
 	m.tunnel.gen++
-	p, err := startProc("tunnel", m.tunnel.gen, m.send, tunnelArgv(m.cfg)...)
+	// A socket per tunnel, so one can't pick up a previous tunnel's leftovers.
+	m.tunnel.sock = filepath.Join(m.cfg.sockDir, fmt.Sprintf("%d.sock", m.tunnel.gen))
+	p, err := startProc("tunnel", m.tunnel.gen, m.send, tunnelArgv(m.cfg, m.tunnel.sock)...)
 	if err != nil {
 		m.tunnel.state = "failed"
 		m.addEvent("tunnel", evErr, "can't start ssh: "+err.Error())
@@ -216,7 +221,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.pushEvents(m.grid.digest.feed(msg.text, time.Now())...)
 		}
-		if msg.name == "tunnel" && msg.gen == m.tunnel.gen && msg.text != "" {
+		if msg.name == "tunnel" && msg.gen == m.tunnel.gen && msg.text != "" && !proxyNoise.MatchString(msg.text) {
 			m.tunnel.lastLine = msg.text
 			m.addEvent("tunnel", evWarn, msg.text)
 		}
@@ -259,6 +264,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tunnelRetryMsg:
 		if msg.gen == m.tunnel.gen && m.tunnel.state == "retrying" {
 			m.startTunnel()
+		}
+
+	case freePortMsg:
+		if msg.gen == m.tunnel.gen && m.tunnel.state == "freeing" {
+			return m, m.portFreed(msg)
 		}
 
 	case tunnelStoppedMsg:
@@ -334,7 +344,7 @@ func (m *model) handleTick(now time.Time) tea.Cmd {
 	}
 	if m.tunnel.proc.running() && m.grid.ready && !m.tunnel.checking && !now.Before(m.tunnel.nextCheck) {
 		m.tunnel.checking = true
-		cmds = append(cmds, checkTunnelCmd(m.cfg, m.tunnel.gen, m.grid.nodeID))
+		cmds = append(cmds, checkTunnelCmd(m.cfg, m.tunnel.gen, m.grid.nodeID, m.tunnel.sock))
 	}
 	return tea.Batch(cmds...)
 }
@@ -361,7 +371,7 @@ func (m *model) handleHealth(msg healthMsg) tea.Cmd {
 	if msg.ok {
 		if m.tunnel.state != "up" {
 			m.tunnel.upSince = now
-			m.addEvent("tunnel", evOK, fmt.Sprintf("up · the VM reaches the Grid at localhost:%d", m.cfg.remotePort))
+			m.addEvent("tunnel", evOK, fmt.Sprintf("up · %s reaches the Grid at localhost:%d", m.cfg.host, m.cfg.remotePort))
 		}
 		m.tunnel.state = "up"
 		m.tunnel.attempts = 0
@@ -379,7 +389,7 @@ func (m *model) handleHealth(msg healthMsg) tea.Cmd {
 		}
 		return nil
 	}
-	m.addEvent("tunnel", evWarn, "the VM can't reach the Grid ("+msg.detail+"); reconnecting")
+	m.addEvent("tunnel", evWarn, m.cfg.host+" can't reach the Grid ("+msg.detail+"); reconnecting")
 	p := m.tunnel.proc
 	return func() tea.Msg {
 		p.stop() // its exitMsg takes the usual reopen path
@@ -412,20 +422,59 @@ func (m *model) tunnelExited(err error) tea.Cmd {
 		m.tunnel.state = "waiting"
 		return nil
 	}
+	if strings.Contains(m.tunnel.lastLine, "remote port forwarding failed") {
+		// Usually an earlier connection that dropped without the host
+		// noticing: its session keeps the port for minutes.
+		m.tunnel.state = "freeing"
+		m.addEvent("tunnel", evWarn, fmt.Sprintf("port %d on %s is taken, probably by an old SSH session that never closed", m.cfg.remotePort, m.cfg.host))
+		m.addEvent("tunnel", evInfo, fmt.Sprintf("trying to free it: looking on %s for what holds the port…", m.cfg.host))
+		return freePortCmd(m.cfg, m.tunnel.gen)
+	}
 	text := "closed (" + exitText(err) + ")"
 	if hint := tunnelHint(m.tunnel.lastLine, m.cfg); hint != "" {
 		text += ": " + hint
 	}
+	m.addEvent("tunnel", evWarn, text)
+	return m.retryTunnel()
+}
+
+// retryTunnel schedules the next attempt to open the tunnel, or gives up.
+func (m *model) retryTunnel() tea.Cmd {
 	if m.tunnel.attempts >= m.cfg.retries {
 		m.tunnel.state = "failed"
-		m.addEvent("tunnel", evErr, fmt.Sprintf("%s; gave up after %d attempts, press t to retry", text, m.cfg.retries))
+		m.addEvent("tunnel", evErr, fmt.Sprintf("gave up after %d attempts; press t to try again", m.cfg.retries))
 		return nil
 	}
 	m.tunnel.attempts++
 	delay := time.Duration(1<<(m.tunnel.attempts-1)) * 2 * time.Second
 	m.tunnel.state = "retrying"
 	m.tunnel.retryAt = time.Now().Add(delay)
-	m.addEvent("tunnel", evWarn, fmt.Sprintf("%s; reopening in %s (attempt %d/%d)", text, delay, m.tunnel.attempts, m.cfg.retries))
+	m.addEvent("tunnel", evInfo, fmt.Sprintf("reopening in %s (attempt %d/%d)", delay, m.tunnel.attempts, m.cfg.retries))
 	gen := m.tunnel.gen
 	return tea.Tick(delay, func(time.Time) tea.Msg { return tunnelRetryMsg{gen} })
+}
+
+// portFreed reports what freePortCmd found, and goes on retrying unless the
+// port is held by something gridctl won't stop.
+func (m *model) portFreed(msg freePortMsg) tea.Cmd {
+	port, host := m.cfg.remotePort, m.cfg.host
+	otherPort := fmt.Sprintf("use another port: gridctl %s -remote-port %d, and point your tests at it", host, port+1)
+	switch {
+	case msg.err != "":
+		m.addEvent("tunnel", evWarn, fmt.Sprintf("couldn't look on %s: %s", host, msg.err))
+	case msg.noSudo:
+		m.addEvent("tunnel", evErr, fmt.Sprintf("can't see what holds port %d on %s: sudo there asks for a password", port, host))
+		m.addEvent("tunnel", evInfo, "the port frees itself once the old session times out, after a few minutes; or "+otherPort)
+	case len(msg.others) > 0:
+		m.tunnel.state = "failed"
+		m.addEvent("tunnel", evErr, fmt.Sprintf("found port %d on %s used by %s, not an SSH session; leaving it alone", port, host, strings.Join(msg.others, ", ")))
+		m.addEvent("tunnel", evInfo, otherPort)
+		return nil
+	case len(msg.killed) > 0:
+		m.addEvent("tunnel", evInfo, fmt.Sprintf("found an old SSH session holding port %d on %s (pid %s)", port, host, strings.Join(msg.killed, ", ")))
+		m.addEvent("tunnel", evOK, fmt.Sprintf("ended it; port %d on %s is free", port, host))
+	default:
+		m.addEvent("tunnel", evInfo, fmt.Sprintf("nothing holds port %d on %s any more", port, host))
+	}
+	return m.retryTunnel()
 }

@@ -5,7 +5,7 @@ reverse tunnel that lets a dev VM (or any remote box) use it, keeps the tunnel
 alive, and shows what the Grid is doing.
 
 ```
- gridctl  Selenium Grid :4445 ⇄ lima-devbox:4445                                           17:28:32
+ gridctl v0.2.0  Selenium Grid :4445 ⇄ lima-devbox:4445                                    17:28:32
 ╭────────────────────────────────────────────────╮╭────────────────────────────────────────────────╮
 │ Grid                            localhost:4445 ││ Tunnel                               every 10s │
 │ ● ready                                        ││ ● up · 10s                                     │
@@ -26,7 +26,7 @@ alive, and shows what the Grid is doing.
 │ 17:28:18 grid   starting Grid on localhost:4445                                                  │
 │ 17:28:18 grid   Grid ready · Selenium 4.51.0                                                     │
 │ 17:28:19 tunnel opening lima-devbox:4445 → localhost:4445                                        │
-│ 17:28:22 tunnel up · the VM reaches the Grid at localhost:4445                                   │
+│ 17:28:22 tunnel up · lima-devbox reaches the Grid at localhost:4445                              │
 │ 17:28:22 grid   requested firefox                                                                │
 │ 17:28:23 grid   requested chrome                                                                 │
 │ 17:28:25 grid   ▶ chrome 159 started · c627a454                                                  │
@@ -56,12 +56,16 @@ reopens it, and boils the Grid's log down to the events you care about.
 
 - **One command, one screen.** Starts the Grid, waits until it's ready, then
   opens the tunnel. `q` stops both, tunnel first.
+- **Any SSH host.** A local VM, a remote dev box behind a bastion: anything
+  with a `Host` entry in `~/.ssh/config`.
 - **End-to-end tunnel check.** Every 10 seconds it fetches the Grid's
-  `/status` from inside the VM, the same way your tests reach it, and checks
-  the answer comes from *this* Grid, not something else on that port.
+  `/status` from the host, the same way your tests reach it, and checks the
+  answer comes from *this* Grid, not something else on that port.
 - **Automatic reconnects.** A dropped tunnel is reopened up to 3 times in a
   row, 2s, 4s and 8s apart, with ssh's error and a hint for the usual causes.
   After that it waits for you to press `t`.
+- **Frees stuck ports.** When an old SSH session on the host still holds the
+  tunnel's port, gridctl finds it, ends it, and says so step by step.
 - **Survives a closed lid.** When the laptop wakes up, it checks the tunnel
   straight away with a fresh set of reopen attempts, even if it had given up
   before the laptop went to sleep.
@@ -131,14 +135,23 @@ For Safari, enable **Develop → Allow Remote Automation** in each Safari app.
 ## Usage
 
 ```bash
-gridctl                                  # Grid on :4445, tunnel into lima-devbox
-gridctl -host devbox                     # any host from ~/.ssh/config
-gridctl -port 4446 -remote-port 5555     # different ports on each side
+gridctl lima-devbox                      # Grid on :4445, tunnel into a Lima VM
+gridctl devbox                           # any Host from ~/.ssh/config
+gridctl devbox -remote-port 5555         # another port on the host
 ```
 
-Inside the VM, point your test runner at `localhost:4445` as the Selenium hub.
+On the host, point your test runner at `localhost:4445` as the Selenium hub.
 
-gridctl refuses to start if the port is already taken or a tunnel for it is
+The host must be a `Host` entry in `~/.ssh/config`, or in a file it includes,
+and `ssh <host>` must work without asking for a password or passphrase.
+gridctl checks both before it starts, and suggests close names for a typo:
+
+```
+$ gridctl devbox
+gridctl: there's no Host "devbox" in ~/.ssh/config or the files it includes; did you mean lima-devbox?
+```
+
+It also refuses to start if the local port is taken or a tunnel for it is
 already running, and tells you which process holds it.
 
 | Key | Action |
@@ -152,10 +165,9 @@ already running, and tells you which process holds it.
 | --- | --- | --- |
 | `-config` | `~/selenium/grid.toml` | Selenium Grid config file. |
 | `-port` | `4445` | Local port the Grid listens on. |
-| `-remote-port` | same as `-port` | Port the tunnel opens in the VM. |
-| `-host` | `lima-devbox` | SSH host to open the tunnel into. |
+| `-remote-port` | same as `-port` | Port the tunnel opens on the host. |
 | `-retries` | `3` | Times to reopen a dropped tunnel before giving up. |
-| `-check-every` | `10s` | How often to check the Grid from inside the VM. |
+| `-check-every` | `10s` | How often to check the Grid from the host. |
 | `-selenium` | `selenium` | Selenium server command. |
 
 ## How it works
@@ -167,17 +179,30 @@ Grid has bound it on the Mac, Lima takes it, and the Grid fails with
 says it's ready, and only then opens the tunnel. Restarts follow the same
 order, and shutdown is the reverse.
 
-**The tunnel.** It's a plain `ssh -N -R`, with its own connection rather than
-a shared `ControlMaster` one, which can be stale after a sleep. With
-`ExitOnForwardFailure`, ssh exits if it can't open the port in the VM. With
+**The tunnel.** It's an `ssh -N -R` with its own connection, never one shared
+with other ssh commands, which can be stale after a sleep. With
+`ExitOnForwardFailure`, ssh exits if it can't open the port on the host. With
 `ServerAliveInterval=10` and `ServerAliveCountMax=3`, it exits within about
 30 seconds of the connection going dead. Either way, gridctl sees the exit
 and reopens it.
 
-**The health check.** It runs `ssh <host> curl localhost:<port>/status` and
-looks for the Grid's node ID in the answer. One failure triggers a quick
-second check; two in a row restart the tunnel. A passing check resets the
-retry count, so the limit is on consecutive failures.
+**The health check.** It runs `curl localhost:<port>/status` on the host and
+looks for the Grid's node ID in the answer. It runs over the tunnel's own
+connection (the tunnel is an ssh `ControlMaster`), so it tests that very
+connection, takes milliseconds, and doesn't log in again through a bastion
+every 10 seconds. One failure triggers a quick second check; two in a row
+restart the tunnel. A passing check resets the retry count, so the limit is
+on consecutive failures.
+
+**Stuck ports.** When a connection goes away without the host noticing, its
+SSH session keeps listening on the tunnel's port, and no new tunnel can open
+it. Through a proxy that ignores the client leaving, like
+`ProxyCommand … openssl s_client -quiet`, that lasts minutes, and happens on
+every reconnect. So when ssh reports `remote port forwarding failed`, gridctl
+logs in, uses `sudo ss` to find what holds the port, and ends it if it's an
+SSH session of the same user. Anything else it leaves alone and suggests
+`-remote-port`. Without passwordless `sudo` on the host it can't see the
+holder, and the port frees itself once the session times out.
 
 **Sleep.** Closing the lid freezes everything: gridctl, the Grid, ssh and the
 VM. With a local VM both ends of the tunnel resume together, so it usually
